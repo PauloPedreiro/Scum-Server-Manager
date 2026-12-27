@@ -2,7 +2,13 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Loader2, Plus, Trash2, Edit2, Upload, X, Clock, AlertTriangle, Calendar, Settings, Sparkles, FileText } from 'lucide-react';
 import Swal from 'sweetalert2';
-import { getSchedulerConfig, updateSchedulerConfig, getRoutines, saveRoutineUnified, deleteRoutine, SettingsRoutine } from '@/services/settingsScheduler';
+import { getSchedulerConfig, updateSchedulerConfig, getRoutines, saveRoutineUnified, deleteRoutine, SettingsRoutine, EventNotifications, BackupStatus, refreshDefaultBackup } from '@/services/settingsScheduler';
+
+const defaultNotifications: EventNotifications = {
+  enabled: false, interval_minutes: 60, start_message: '', repeat_message: '', end_message: '',
+};
+const notificationKey = 'settings.settingsScheduler.notifications.';
+const messageFields = ['start_message', 'repeat_message', 'end_message'] as const;
 
 interface Props { searchQuery?: string; }
 
@@ -22,6 +28,8 @@ export default function SettingsSchedulerTab({ searchQuery = '' }: Props) {
   ];
 
   const [globalEnabled, setGlobalEnabled] = useState(false);
+  const [backup, setBackup] = useState<BackupStatus | null>(null);
+  const [backupSaving, setBackupSaving] = useState(false);
   const [activeRoutineId, setActiveRoutineId] = useState<string | null>(null);
   const [routines, setRoutines] = useState<SettingsRoutine[]>([]);
   const [loading, setLoading] = useState(true);
@@ -37,6 +45,7 @@ export default function SettingsSchedulerTab({ searchQuery = '' }: Props) {
   const [formEnd, setFormEnd] = useState('18:00');
   const [formFile, setFormFile] = useState<File | null>(null);
   const [formExistingFile, setFormExistingFile] = useState('');
+  const [formNotifications, setFormNotifications] = useState<EventNotifications>(defaultNotifications);
   const [formSubmitting, setFormSubmitting] = useState(false);
 
   const loadAll = async () => {
@@ -44,7 +53,7 @@ export default function SettingsSchedulerTab({ searchQuery = '' }: Props) {
     setError(null);
     try {
       const [configRes, routinesRes] = await Promise.all([getSchedulerConfig(), getRoutines()]);
-      if (configRes.success) { setGlobalEnabled(configRes.enabled); setActiveRoutineId(configRes.active_routine_id); }
+      if (configRes.success) { setGlobalEnabled(configRes.enabled); setActiveRoutineId(configRes.active_routine_id); setBackup(configRes.backup ?? null); }
       else throw new Error(configRes.error || t('settings.settingsScheduler.error.initTitle'));
       if (routinesRes.success) setRoutines(routinesRes.routines);
       else throw new Error(routinesRes.error || t('settings.settingsScheduler.error.initTitle'));
@@ -53,14 +62,52 @@ export default function SettingsSchedulerTab({ searchQuery = '' }: Props) {
     } finally { setLoading(false); }
   };
 
-  useEffect(() => { loadAll(); }, []);
+  useEffect(() => {
+    let mounted = true;
+    loadAll();
+    const timer = window.setInterval(async () => {
+      try {
+        const c = await getSchedulerConfig();
+        if (mounted && c.success) {
+          setBackup(c.backup ?? null);
+          setActiveRoutineId(c.active_routine_id);
+          setGlobalEnabled(c.enabled);
+        }
+      } catch { if (mounted) setBackup(null); }
+    }, 15000);
+    return () => { mounted = false; window.clearInterval(timer); };
+  }, []);
+
+  const handleBackup = async () => {
+    const confirm = await Swal.fire({
+      icon: 'warning', title: t('settings.settingsScheduler.backup.confirmTitle'),
+      text: t('settings.settingsScheduler.backup.confirmText'),
+      showCancelButton: true, confirmButtonColor: '#f97316',
+      confirmButtonText: t('settings.settingsScheduler.backup.update'),
+      cancelButtonText: t('settings.settingsScheduler.form.cancel'),
+    });
+    if (!confirm.isConfirmed) return;
+    setBackupSaving(true);
+    try {
+      const result = await refreshDefaultBackup();
+      if (!result.success) throw new Error(result.error);
+      setBackup(result.backup ?? null);
+    } catch (err: any) {
+      Swal.fire({ icon: 'error', title: t('settings.settingsScheduler.alerts.error'), text: err.response?.data?.error || err.message });
+    } finally { setBackupSaving(false); }
+  };
+
+  const formatBackupDate = (value?: string | null) => value
+    ? new Date(value).toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'medium', hour12: false })
+    : '—';
+
 
   const handleToggleGlobal = async () => {
     setActionLoading(true);
     const target = !globalEnabled;
     try {
       const res = await updateSchedulerConfig(target);
-      if (res.success) { setGlobalEnabled(res.enabled); setActiveRoutineId(res.active_routine_id); }
+      if (res.success) { setGlobalEnabled(res.enabled); setActiveRoutineId(res.active_routine_id); setBackup(res.backup ?? null); }
       else throw new Error(res.error);
     } catch (err: any) {
       Swal.fire({ icon: 'error', title: t('settings.settingsScheduler.alerts.error'), text: err.message, confirmButtonColor: '#f97316' });
@@ -69,12 +116,14 @@ export default function SettingsSchedulerTab({ searchQuery = '' }: Props) {
 
   const openCreateForm = () => {
     setEditingId('new');
+    setFormNotifications({...defaultNotifications});
     setFormName(''); setFormEnabled(true); setFormDays([]); setFormStart('12:00'); setFormEnd('18:00');
     setFormFile(null); setFormExistingFile('');
   };
 
   const openEditForm = (r: SettingsRoutine) => {
     setEditingId(r.id);
+    setFormNotifications({...defaultNotifications, ...r.notifications});
     setFormName(r.name); setFormEnabled(r.enabled); setFormDays([...r.days_of_week]);
     setFormStart(r.start_time); setFormEnd(r.end_time);
     setFormFile(null); setFormExistingFile(r.preset_file);
@@ -107,6 +156,9 @@ export default function SettingsSchedulerTab({ searchQuery = '' }: Props) {
     const isNew = editingId === 'new';
     if (isNew && !formFile) { Swal.fire({ icon: 'warning', title: t('settings.settingsScheduler.alerts.warning'), text: t('settings.settingsScheduler.validation.fileRequired'), confirmButtonColor: '#f97316' }); return; }
 
+    if (!Number.isInteger(formNotifications.interval_minutes) || formNotifications.interval_minutes < 1 || formNotifications.interval_minutes > 1440) {
+      Swal.fire({ icon: 'warning', text: t(notificationKey + 'invalidInterval') }); return;
+    }
     setFormSubmitting(true);
     try {
       const res = await saveRoutineUnified({
@@ -117,12 +169,13 @@ export default function SettingsSchedulerTab({ searchQuery = '' }: Props) {
         start_time: formStart,
         end_time: formEnd,
         file: formFile,
+        notifications: formNotifications,
       });
       if (res.success && res.routines) {
         setRoutines(res.routines);
         closeForm();
         const cfgRes = await getSchedulerConfig();
-        if (cfgRes.success) { setGlobalEnabled(cfgRes.enabled); setActiveRoutineId(cfgRes.active_routine_id); }
+        if (cfgRes.success) { setGlobalEnabled(cfgRes.enabled); setActiveRoutineId(cfgRes.active_routine_id); setBackup(cfgRes.backup ?? null); }
         Swal.fire({ icon: 'success', title: isNew ? t('settings.settingsScheduler.alerts.created') : t('settings.settingsScheduler.alerts.updated'), confirmButtonColor: '#f97316', timer: 1500 });
       } else throw new Error(res.error || t('settings.settingsScheduler.alerts.error'));
     } catch (err: any) {
@@ -157,7 +210,7 @@ export default function SettingsSchedulerTab({ searchQuery = '' }: Props) {
     setRoutines(rs => rs.map(x => x.id === r.id ? { ...x, enabled: !x.enabled } : x));
     try {
       const res = await saveRoutineUnified({ id: r.id, name: r.name, enabled: !prev, days_of_week: r.days_of_week, start_time: r.start_time, end_time: r.end_time });
-      if (res.success && res.routines) { setRoutines(res.routines); const c = await getSchedulerConfig(); if (c.success) { setGlobalEnabled(c.enabled); setActiveRoutineId(c.active_routine_id); } }
+      if (res.success && res.routines) { setRoutines(res.routines); const c = await getSchedulerConfig(); if (c.success) { setGlobalEnabled(c.enabled); setActiveRoutineId(c.active_routine_id); setBackup(c.backup ?? null); } }
       else throw new Error(res.error);
     } catch (err: any) {
       setRoutines(rs => rs.map(x => x.id === r.id ? { ...x, enabled: prev } : x));
@@ -233,6 +286,33 @@ export default function SettingsSchedulerTab({ searchQuery = '' }: Props) {
           <span className="truncate">{formFile ? formFile.name : formExistingFile || '.ini'}</span>
         </button>
 
+      </div>
+      <div className="border border-white/10 rounded-lg p-3 space-y-3 bg-white/5">
+        <label className="flex items-center gap-2 text-xs font-semibold text-white">
+          <input type="checkbox" checked={formNotifications.enabled}
+            onChange={e => setFormNotifications(prev => ({...prev, enabled: e.target.checked}))}
+            className="accent-orange-500" />
+          {t(notificationKey + 'title')}
+        </label>
+        {formNotifications.enabled && <>
+          <p className="text-[11px] text-white/60">{t(notificationKey + 'help')}</p>
+          <label className="block text-xs text-white/80">
+            {t(notificationKey + 'interval')}
+            <input type="number" min={1} max={1440} step={1}
+              value={Number.isNaN(formNotifications.interval_minutes) ? '' : formNotifications.interval_minutes}
+              onChange={e => setFormNotifications(prev => ({...prev, interval_minutes: e.target.valueAsNumber}))}
+              className="block mt-1 w-28 px-2 py-2 bg-white/5 border border-white/10 rounded-lg text-white" />
+          </label>
+          {messageFields.map(field => <label key={field} className="block text-xs text-white/80">
+            {t(notificationKey + field)}
+            <input type="text" maxLength={240} value={formNotifications[field]}
+              placeholder={t(notificationKey + 'optional')}
+              onChange={e => setFormNotifications(prev => ({...prev, [field]: e.target.value}))}
+              className="block mt-1 w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-white" />
+          </label>)}
+        </>}
+      </div>
+      <div className="flex justify-end gap-2">
         <button onClick={closeForm} disabled={formSubmitting}
           className="px-2.5 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 rounded-lg text-[11px] font-semibold text-white transition-colors flex-shrink-0">
           {t('settings.settingsScheduler.form.cancel')}
@@ -296,6 +376,30 @@ export default function SettingsSchedulerTab({ searchQuery = '' }: Props) {
         </div>
       </div>
 
+      {/* Backup protection in the existing scheduler */}
+      <div className="bg-white/5 border border-white/10 rounded-xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-bold text-white flex items-center gap-2">
+              <FileText size={16} className="text-scum-orange" />{t('settings.settingsScheduler.backup.title')}
+            </h3>
+            <p className={backup?.state === 'synced' || backup?.state === 'active' ? 'text-xs text-emerald-400 mt-1' : 'text-xs text-amber-400 mt-1'}>
+              {t('settings.settingsScheduler.backup.' + (backup?.state ?? 'unknown'))}
+            </p>
+          </div>
+          <button onClick={handleBackup} disabled={!backup?.can_update || backupSaving || actionLoading}
+            className="px-3 py-2 text-xs font-semibold bg-scum-orange rounded-lg text-white disabled:opacity-40">
+            {t('settings.settingsScheduler.backup.update')}
+          </button>
+        </div>
+        <div className="grid sm:grid-cols-3 gap-2 text-xs text-white/60">
+          <div>{t('settings.settingsScheduler.backup.defaultDate')}: <strong className="text-white">{formatBackupDate(backup?.default_modified_at)}</strong></div>
+          <div>{t('settings.settingsScheduler.backup.dailyDate')}: <strong className="text-white">{formatBackupDate(backup?.daily_modified_at)}</strong></div>
+          <div>{t('settings.settingsScheduler.backup.eventDate')}: <strong className="text-white">{formatBackupDate(backup?.event_backup_at)}</strong></div>
+        </div>
+        {backup?.error && <p role="alert" className="flex gap-2 items-start text-xs text-red-400"><AlertTriangle size={14} />{backup.error}</p>}
+      </div>
+
       {/* Toolbar */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-white/5 border border-white/10 rounded-xl p-4">
         <div className="text-left">
@@ -332,6 +436,11 @@ export default function SettingsSchedulerTab({ searchQuery = '' }: Props) {
                     <div className="w-8 h-4.5 bg-white/10 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-scum-orange"></div>
                   </label>
                 </div>
+                {routine.notifications?.enabled && (
+                  <div className="text-[11px] text-white/60">{t(notificationKey + 'title')}
+                    {routine.notifications.repeat_message && ' · ' + routine.notifications.interval_minutes + ' min'}
+                  </div>
+                )}
                 <div className="flex gap-1 justify-between bg-black/25 p-2 rounded-lg border border-white/5">
                   {DAYS_ABBR.map((day, idx) => (
                     <span key={idx} className={`text-[8px] font-bold w-6 h-6 rounded-md flex items-center justify-center transition-all ${routine.days_of_week.includes(idx) ? 'bg-scum-orange text-white shadow-sm' : 'text-white/20 bg-white/5'}`}>{day.charAt(0)}</span>

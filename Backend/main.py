@@ -105,7 +105,8 @@ from core.scheduler.rcon_routine_manager import RconRoutineManager
 from core.scheduler.rcon_routine_scheduler import RconRoutineScheduler
 from core.scheduler.attribute_expiration_scheduler import AttributeExpirationScheduler
 from core.scheduler.personal_webhook_scheduler import PersonalWebhookScheduler
-from core.scheduler.settings_routine_scheduler import SettingsRoutineScheduler
+from core.scheduler.settings_routine_scheduler import SettingsRoutineScheduler, EventNotificationSender
+from core.scheduler.scum_db_backup import ScumDbBackupScheduler
 
 from core.webhooks.discord_webhook import DiscordWebhook
 from core.notifications.notification_manager import NotificationManager
@@ -312,6 +313,7 @@ rcon_routine_scheduler = None
 attribute_expiration_scheduler = None
 personal_webhook_scheduler = None
 settings_routine_scheduler = None
+scum_db_backup_scheduler = None
 
 # 🆕 Variáveis de escalabilidade
 backend_identity = None
@@ -679,6 +681,7 @@ def init_components(allow_gui_call=False):
 
     global server_manager, restart_scheduler, weather_scheduler, discord_webhook, discord_bot_service, notification_manager, logger, config
     global rcon_routine_manager, rcon_routine_scheduler, attribute_expiration_scheduler, personal_webhook_scheduler, settings_routine_scheduler
+    global scum_db_backup_scheduler
     global backend_identity, owner_manager, heartbeat_manager, remote_command_handler, license_validator
 
     global log_processor, online_monitor, chat_processor, bunker_processor, chat_command_monitor, fishing_ranking_manager
@@ -853,6 +856,14 @@ def init_components(allow_gui_call=False):
         settings_routine_scheduler = None
         logger.error(f"Erro ao inicializar SettingsRoutineScheduler: {e}")
 
+
+    # Independent opt-in daily SQLite backup, not part of startup critical path.
+    try:
+        if scum_db_backup_scheduler is None or not (scum_db_backup_scheduler.thread and scum_db_backup_scheduler.thread.is_alive()):
+            scum_db_backup_scheduler = ScumDbBackupScheduler(scum_db_path, DATA_DIR, logger)
+            scum_db_backup_scheduler.start()
+    except Exception as e:
+        logger.warn(f"Erro ao inicializar SCUM DB Backup: {e}")
 
     # Inicializar SquadSyncService
     squad_sync_service = SquadSyncService(config, path_helper, logger)
@@ -1663,6 +1674,12 @@ def init_components(allow_gui_call=False):
         rcon_queue_manager = RconQueueManager.get_instance(logger=logger)
         rcon_queue_manager.start()
         logger.debug("RconQueueManager iniciado com sucesso")
+        if settings_routine_scheduler:
+            with settings_routine_scheduler.lock:
+                settings_routine_scheduler.notification_sender = EventNotificationSender(
+                    rcon_queue_manager, ssm_db_path, logger
+                )
+                settings_routine_scheduler.reconcile()
 
         # Inicializar RconRoutineManager e Scheduler
         logger.debug("Inicializando RconRoutineManager...")
@@ -2289,6 +2306,7 @@ def cleanup_components():
     """
     global log_processor, online_monitor, restart_scheduler, weather_scheduler, rcon_routine_scheduler, attribute_expiration_scheduler
     global personal_webhook_scheduler, settings_routine_scheduler
+    global scum_db_backup_scheduler
     global squad_sync_service, squad_tk_jail_service, survival_stats_sync_service, chest_sync_service
     global player_gps_sync_service, player_skills_sync_service, bank_account_sync_service
     global rankings_update_service, lockpicking_ranking_service, kills_ranking_service, snipers_ranking_service, vehicle_verification_service
@@ -2306,6 +2324,14 @@ def cleanup_components():
         logger.info("Parando todos os componentes de background...")
 
     try:
+        # Release the game DB read handle before stopping the other components.
+        if scum_db_backup_scheduler:
+            try:
+                scum_db_backup_scheduler.stop()
+            except Exception as e:
+                if logger:
+                    logger.warn(f"Erro ao parar SCUM DB Backup: {e}")
+
         # 1. Parar workers de Shop (RCON / compras) PRIMEIRO para cessar chamadas de socket
         if shop_delivery_worker:
             try:

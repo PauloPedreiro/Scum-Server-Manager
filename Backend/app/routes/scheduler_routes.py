@@ -2,6 +2,7 @@
 Blueprint: scheduler
 """
 from core.database.connector import DatabaseConnector
+from core.scheduler.settings_routine_scheduler import normalize_event_notifications
 
 from flask import Blueprint, jsonify, request, send_file, Response
 from app.extensions import get_services
@@ -1348,6 +1349,7 @@ def get_settings_scheduler_config():
             "success": True,
             "enabled": scheduler.is_enabled(),
             "active_routine_id": scheduler.active_routine_id,
+            "backup": scheduler.backup_status(),
             "timestamp": time.time()
         })
     except Exception as e:
@@ -1379,12 +1381,24 @@ def update_settings_scheduler_config():
         return jsonify({
             "success": True,
             "enabled": scheduler.is_enabled(),
-            "active_routine_id": scheduler.active_routine_id
+            "active_routine_id": scheduler.active_routine_id,
+            "backup": scheduler.backup_status()
         })
     except Exception as e:
         if logger:
             logger.error(f"Erro ao atualizar configuração do agendador de configurações: {e}")
         return jsonify({"success": False, "error": str(e)}), 500
+
+
+@scheduler_bp.route("/api/scheduler/settings/backup/update", methods=["POST"])
+@require_auth
+@require_admin
+def update_settings_default_backup():
+    scheduler = getattr(get_services(), 'settings_routine_scheduler', None)
+    if not scheduler:
+        return jsonify({"success": False, "error": "Agendador não inicializado"}), 500
+    result = scheduler.update_default_backup()
+    return jsonify(result), (200 if result.get("success") else 409)
 
 
 @scheduler_bp.route("/api/scheduler/settings/presets", methods=["GET"])
@@ -1568,6 +1582,7 @@ def update_settings_routines():
                 
             # Validar e processar cada rotina
             processed_routines = []
+            existing = {r["id"]: r for r in scheduler.load_routines()}
             for r in new_routines:
                 if not isinstance(r, dict):
                     continue
@@ -1598,7 +1613,13 @@ def update_settings_routines():
                 if not preset_file:
                     return jsonify({"success": False, "error": f"preset_file é obrigatório na rotina: {name}"}), 400
                 
+                notification_fields = {}
+                if "notifications" in r:
+                    notification_fields["notifications"] = normalize_event_notifications(r["notifications"])
+                elif "notifications" in existing.get(r_id, {}):
+                    notification_fields["notifications"] = existing[r_id]["notifications"]
                 processed_routines.append({
+                    **notification_fields,
                     "id": r_id,
                     "name": name,
                     "enabled": enabled,
@@ -1635,6 +1656,7 @@ def update_settings_routines():
             if not preset_file:
                 return jsonify({"success": False, "error": "preset_file é obrigatório"}), 400
 
+            notification_fields = {"notifications": normalize_event_notifications(data["notifications"])} if "notifications" in data else {}
             routines = scheduler.load_routines()
             routine_id = data.get("id")
             
@@ -1644,6 +1666,7 @@ def update_settings_routines():
                 for r in routines:
                     if r["id"] == routine_id:
                         r.update({
+                            **notification_fields,
                             "name": name,
                             "enabled": enabled,
                             "days_of_week": days,
@@ -1659,6 +1682,7 @@ def update_settings_routines():
                 # Criar nova
                 routine_id = str(uuid.uuid4())
                 routines.append({
+                    **notification_fields,
                     "id": routine_id,
                     "name": name,
                     "enabled": enabled,
@@ -1672,6 +1696,8 @@ def update_settings_routines():
             scheduler.reconcile() # Forçar verificação após salvar
             return jsonify({"success": True, "routines": routines})
 
+    except ValueError as e:
+        return jsonify({"success": False, "error": str(e)}), 400
     except Exception as e:
         if logger:
             logger.error(f"Erro ao salvar rotina de configuração: {e}")
@@ -1747,6 +1773,14 @@ def save_settings_routine_unified():
         start_time = request.form.get("start_time", "").strip()
         end_time = request.form.get("end_time", "").strip()
 
+        # Validate before uploading or renaming a preset. Omitted field preserves old settings.
+        notification_fields = {}
+        if "notifications" in request.form:
+            try:
+                notification_fields["notifications"] = normalize_event_notifications(json.loads(request.form["notifications"]))
+            except ValueError as e:
+                return jsonify({"success": False, "error": str(e)}), 400
+
         # --- Validações ---
         if not name:
             return jsonify({"success": False, "error": "O nome da rotina/evento é obrigatório"}), 400
@@ -1780,6 +1814,8 @@ def save_settings_routine_unified():
         if not safe_name:
             return jsonify({"success": False, "error": "Nome do evento resultou em nome de arquivo inválido"}), 400
         preset_filename = f"{safe_name}.ini"
+        if preset_filename.lower() == "default.ini":
+            return jsonify({"success": False, "error": "Nome de preset reservado"}), 400
 
         # --- Processar arquivo .ini ---
         uploaded_file = request.files.get("file")
@@ -1844,6 +1880,7 @@ def save_settings_routine_unified():
             for r in routines:
                 if r["id"] == routine_id:
                     r.update({
+                        **notification_fields,
                         "name": name,
                         "enabled": enabled,
                         "days_of_week": days,
@@ -1859,6 +1896,7 @@ def save_settings_routine_unified():
             # Criar nova
             routine_id = str(uuid.uuid4())
             routines.append({
+                **notification_fields,
                 "id": routine_id,
                 "name": name,
                 "enabled": enabled,

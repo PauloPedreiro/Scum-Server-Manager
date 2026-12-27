@@ -816,6 +816,31 @@
     }
   },
   "map": {
+    "expanded": {
+      "players": "Jogadores online",
+      "playerDescription": "Última posição registrada pelo SSM",
+      "vehicles": "Veículos registrados",
+      "vehicleDescription": "Posição no último registro de propriedade",
+      "general": "Locais gerais",
+      "pois": "Pontos de interesse",
+      "bunkers": "Bunkers",
+      "traders": "Comerciantes",
+      "reference": "Referência do mapa",
+      "mapped": "no mapa",
+      "refresh": "Atualizar",
+      "loading": "Consultando dados do SSM...",
+      "caution": "Consulta a cada 60 segundos. As posições são as últimas registradas, não GPS em tempo real. Veículos sem registro no SSM não estão incluídos.",
+      "playerError": "Jogadores: monitor indisponível ou falha na consulta.",
+      "vehicleError": "Veículos: falha na consulta.",
+      "referenceWarning": "Pontos de referência do mapa original: podem estar desatualizados em relação à versão atual do jogo.",
+      "owner": "Proprietário registrado",
+      "recordedAt": "Data do registro",
+      "searchLabel": "Coordenadas ou busca no mapa",
+      "searchPlaceholder": "X=... Y=... ou nome, Steam ID, ID de veículo ou local",
+      "filter": "Busca: {{query}}",
+      "clear": "Limpar",
+      "noMatches": "Nenhum resultado nas camadas ativas."
+    },
     "filters": {
       "title": "Filtros",
       "searchPlaceholder": "Digite para buscar...",
@@ -1404,6 +1429,16 @@
       }
     },
     "killFeed": {
+      "pve": {
+        "pvp_template": "Mensagem de morte PvP",
+        "types": "Tipos de morte",
+        "pvp": "Mortes entre jogadores (PvP)",
+        "npc": "Mortes de jogadores por NPC (PvE)",
+        "help": "Os filtros afetam somente o Kill Feed dentro do jogo, não o Discord.",
+        "announce": "Anúncio na tela",
+        "template": "Mensagem de morte por NPC",
+        "ascii": "Os acentos são removidos no envio por RCON."
+      },
       "title": "Configuração do Kill Feed",
       "description": "Gerencie a transmissão em tempo real de eliminações no chat do jogo com frases dinâmicas.",
       "search": {
@@ -1536,6 +1571,30 @@
       }
     },
     "settingsScheduler": {
+      "notifications": {
+        "title": "Notificações na tela dos jogadores (RCON)",
+        "help": "Envia mensagens aos jogadores online durante o evento. Requer RCON ativo; deixe mensagens vazias para não enviar. A frequência tem precisão aproximada de um minuto.",
+        "interval": "Intervalo dos lembretes (minutos)",
+        "start_message": "Mensagem de início",
+        "repeat_message": "Mensagem durante o evento",
+        "end_message": "Mensagem de encerramento",
+        "optional": "Opcional",
+        "invalidInterval": "Informe um intervalo inteiro de 1 a 1440 minutos."
+      },
+      "backup": {
+        "title": "Backup e proteção do evento",
+        "synced": "Backup padrão igual à configuração atual.",
+        "different": "Atenção: backup padrão diferente da configuração atual. O evento usará uma nova cópia de segurança.",
+        "active": "Evento protegido: restauração da configuração anterior ao evento.",
+        "blocked": "Atualização bloqueada: evento programado ativo ou configuração não identificada.",
+        "unknown": "Estado do backup indisponível; atualização bloqueada.",
+        "update": "Atualizar backup padrão",
+        "defaultDate": "Backup padrão",
+        "dailyDate": "Backup diário",
+        "eventDate": "Backup pré-evento",
+        "confirmTitle": "Atualizar backup padrão?",
+        "confirmText": "Confirme que o ServerSettings.ini atual é a configuração normal do servidor. A versão anterior será arquivada."
+      },
       "title": "Agendador de Configurações SCUM (Hot-Swap)",
       "descriptionPre": "Configure trocas de presets de ",
       "descriptionPost": " sem dependências de restart imediato. O backend monitora e restaura o arquivo programado caso haja reinicializações ou queda do servidor.",

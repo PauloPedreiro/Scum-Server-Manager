@@ -826,6 +826,31 @@
     }
   },
   "map": {
+    "expanded": {
+      "players": "Jugadores conectados",
+      "playerDescription": "Última posición registrada por SSM",
+      "vehicles": "Vehículos registrados",
+      "vehicleDescription": "Posición del último registro de propiedad",
+      "general": "Lugares generales",
+      "pois": "Puntos de interés",
+      "bunkers": "Búnkeres",
+      "traders": "Comerciantes",
+      "reference": "Referencia del mapa",
+      "mapped": "en el mapa",
+      "refresh": "Actualizar",
+      "loading": "Consultando datos de SSM...",
+      "caution": "Consulta cada 60 segundos. Las posiciones son las últimas registradas, no GPS en vivo. No incluye vehículos sin registro en SSM.",
+      "playerError": "Jugadores: monitor no disponible o consulta fallida.",
+      "vehicleError": "Vehículos: consulta fallida.",
+      "referenceWarning": "Los puntos de referencia del mapa original pueden estar desactualizados respecto a la versión actual del juego.",
+      "owner": "Propietario registrado",
+      "recordedAt": "Fecha del registro",
+      "searchLabel": "Coordenadas o búsqueda en el mapa",
+      "searchPlaceholder": "X=... Y=... o nombre, Steam ID, ID de vehículo o lugar",
+      "filter": "Búsqueda: {{query}}",
+      "clear": "Limpiar",
+      "noMatches": "Sin resultados en las capas activas."
+    },
     "filters": {
       "title": "Filtros",
       "searchPlaceholder": "Escribe para buscar...",
@@ -1844,6 +1869,16 @@
       }
     },
     "killFeed": {
+      "pve": {
+        "pvp_template": "Mensaje de muerte PvP",
+        "types": "Tipos de muerte",
+        "pvp": "Muertes entre jugadores (PvP)",
+        "npc": "Muertes de jugadores por NPC (PvE)",
+        "help": "Estos filtros afectan solo al Kill Feed dentro del juego, no a Discord.",
+        "announce": "Anuncio en pantalla",
+        "template": "Mensaje de muerte por NPC",
+        "ascii": "Se eliminan los acentos al enviar por RCON."
+      },
       "title": "Configuración del Kill Feed",
       "description": "Gestiona la transmisión en tiempo real de eliminaciones en el chat del juego con frases dinámicas.",
       "search": {

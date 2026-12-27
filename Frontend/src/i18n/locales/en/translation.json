@@ -814,6 +814,31 @@
     }
   },
   "map": {
+    "expanded": {
+      "players": "Online players",
+      "playerDescription": "Last position recorded by SSM",
+      "vehicles": "Registered vehicles",
+      "vehicleDescription": "Position at last ownership record",
+      "general": "General locations",
+      "pois": "Points of interest",
+      "bunkers": "Bunkers",
+      "traders": "Traders",
+      "reference": "Map reference",
+      "mapped": "on map",
+      "refresh": "Refresh",
+      "loading": "Loading SSM data...",
+      "caution": "Queries every 60 seconds. Positions are last recorded, not live GPS. Vehicles without SSM registration are not included.",
+      "playerError": "Players: monitor unavailable or request failed.",
+      "vehicleError": "Vehicles: request failed.",
+      "referenceWarning": "Original map reference points may be out of date for the current game version.",
+      "owner": "Registered owner",
+      "recordedAt": "Recorded at",
+      "searchLabel": "Coordinates or map search",
+      "searchPlaceholder": "X=... Y=... or name, Steam ID, vehicle ID or location",
+      "filter": "Search: {{query}}",
+      "clear": "Clear",
+      "noMatches": "No results in active layers."
+    },
     "filters": {
       "title": "Filters",
       "searchPlaceholder": "Type to search...",
@@ -1402,6 +1427,16 @@
       }
     },
     "killFeed": {
+      "pve": {
+        "pvp_template": "PvP message template",
+        "types": "Death types",
+        "pvp": "Player kills (PvP)",
+        "npc": "Player deaths caused by NPCs (PvE)",
+        "help": "These filters affect the in-game feed only, not Discord.",
+        "announce": "On-screen announcement",
+        "template": "NPC death message",
+        "ascii": "Accents are removed when sending via RCON."
+      },
       "title": "Kill Feed Settings",
       "description": "Manage real-time in-game chat broadcast of kills with dynamic phrases.",
       "search": {
@@ -1534,6 +1569,30 @@
       }
     },
     "settingsScheduler": {
+      "notifications": {
+        "title": "On-screen player notifications (RCON)",
+        "help": "Notifies online players during the event. Requires active RCON; leave messages blank to skip them. Timing is approximate to one minute.",
+        "interval": "Reminder interval (minutes)",
+        "start_message": "Start message",
+        "repeat_message": "During-event message",
+        "end_message": "End message",
+        "optional": "Optional",
+        "invalidInterval": "Enter a whole number from 1 to 1440 minutes."
+      },
+      "backup": {
+        "title": "Backup and event protection",
+        "synced": "Default backup matches the current configuration.",
+        "different": "Warning: default backup differs from current settings. The event will use a fresh snapshot.",
+        "active": "Event protected: previous settings will be restored.",
+        "blocked": "Update blocked: scheduled event active or configuration unknown.",
+        "unknown": "Backup status unavailable; update blocked.",
+        "update": "Update default backup",
+        "defaultDate": "Default backup",
+        "dailyDate": "Daily backup",
+        "eventDate": "Pre-event backup",
+        "confirmTitle": "Update default backup?",
+        "confirmText": "Confirm that the current ServerSettings.ini is the normal server configuration. The previous version will be archived."
+      },
       "title": "SCUM Configuration Scheduler (Hot-Swap)",
       "descriptionPre": "Configure ",
       "descriptionPost": " preset swaps without requiring an immediate server restart. The backend monitors and restores the scheduled file in case of restarts or server crashes.",

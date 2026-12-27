@@ -6,6 +6,14 @@ export interface SettingsPreset {
   modified_at: string;
 }
 
+export interface EventNotifications {
+  enabled: boolean;
+  interval_minutes: number;
+  start_message: string;
+  repeat_message: string;
+  end_message: string;
+}
+
 export interface SettingsRoutine {
   id: string;
   name: string;
@@ -14,6 +22,16 @@ export interface SettingsRoutine {
   start_time: string;     // "HH:MM"
   end_time: string;       // "HH:MM"
   preset_file: string;
+  notifications?: EventNotifications;
+}
+
+export interface BackupStatus {
+  state: 'unknown' | 'active' | 'blocked' | 'synced' | 'different';
+  default_modified_at: string | null;
+  daily_modified_at: string | null;
+  event_backup_at: string | null;
+  can_update: boolean;
+  error: string | null;
 }
 
 export interface SchedulerConfigResponse {
@@ -21,6 +39,7 @@ export interface SchedulerConfigResponse {
   enabled: boolean;
   active_routine_id: string | null;
   timestamp?: number;
+  backup?: BackupStatus;
   error?: string;
 }
 
@@ -74,6 +93,7 @@ export async function saveRoutineUnified(params: {
   start_time: string;
   end_time: string;
   file?: File | null;
+  notifications?: EventNotifications;
 }): Promise<RoutinesListResponse> {
   const formData = new FormData();
 
@@ -86,6 +106,8 @@ export async function saveRoutineUnified(params: {
   formData.append('days_of_week', JSON.stringify(params.days_of_week));
   formData.append('start_time', params.start_time);
   formData.append('end_time', params.end_time);
+
+  if (params.notifications) formData.append('notifications', JSON.stringify(params.notifications));
 
   if (params.file) {
     formData.append('file', params.file);
@@ -108,5 +130,11 @@ export async function saveRoutineUnified(params: {
  */
 export async function deleteRoutine(id: string): Promise<RoutinesListResponse> {
   const { data } = await api.delete<RoutinesListResponse>(`/scheduler/settings/routines/${id}`);
+  return data;
+}
+
+
+export async function refreshDefaultBackup(): Promise<{ success: boolean; backup?: BackupStatus; error?: string }> {
+  const { data } = await api.post('/scheduler/settings/backup/update', {});
   return data;
 }
