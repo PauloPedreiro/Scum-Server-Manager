@@ -11,12 +11,17 @@ interface KillFeedTabProps {
 
 interface KillFeedConfig {
   enabled: boolean;
+  pvp_enabled: boolean;
+  npc_enabled: boolean;
+  npc_message_template: string;
   mode: string;
   chat_type: number;
   message_template: string;
   priority: number;
   phrases_path?: string;
 }
+
+const NPC_TEMPLATE = '{victim} foi morto por {killer} ({weapon} - {distance}m)';
 
 const CHAT_TYPES = [
   { id: 2, nameKey: 'settings.killFeed.channels.global.name', nameDefault: 'Chat Global', colorBg: 'bg-sky-500', colorText: 'text-sky-400', descKey: 'settings.killFeed.channels.global.desc', descDefault: 'Canal padrão exibido para todos' },
@@ -33,6 +38,9 @@ export default function KillFeedTab({ searchQuery = '' }: KillFeedTabProps) {
 
   const [configData, setConfigData] = useState<KillFeedConfig>({
     enabled: false,
+    pvp_enabled: true,
+    npc_enabled: false,
+    npc_message_template: NPC_TEMPLATE,
     mode: 'chat',
     chat_type: 2,
     message_template: '{killer} matou {victim} ({weapon} - {distance}m) | {phrase}',
@@ -41,6 +49,9 @@ export default function KillFeedTab({ searchQuery = '' }: KillFeedTabProps) {
 
   const [originalConfigData, setOriginalConfigData] = useState<KillFeedConfig>({
     enabled: false,
+    pvp_enabled: true,
+    npc_enabled: false,
+    npc_message_template: NPC_TEMPLATE,
     mode: 'chat',
     chat_type: 2,
     message_template: '{killer} matou {victim} ({weapon} - {distance}m) | {phrase}',
@@ -69,6 +80,9 @@ export default function KillFeedTab({ searchQuery = '' }: KillFeedTabProps) {
         const data = configRes.data.kill_feed;
         const loadedConfig: KillFeedConfig = {
           enabled: data.enabled === true,
+          pvp_enabled: data.pvp_enabled !== false,
+          npc_enabled: data.npc_enabled === true,
+          npc_message_template: String(data.npc_message_template ?? NPC_TEMPLATE),
           mode: String(data.mode ?? 'chat'),
           chat_type: Number(data.chat_type ?? 2),
           message_template: String(data.message_template ?? '{killer} matou {victim} ({weapon} - {distance}m) | {phrase}'),
@@ -175,6 +189,9 @@ export default function KillFeedTab({ searchQuery = '' }: KillFeedTabProps) {
     try {
       const configPayload = {
         enabled: configData.enabled,
+        pvp_enabled: configData.pvp_enabled,
+        npc_enabled: configData.npc_enabled,
+        npc_message_template: configData.npc_message_template,
         mode: configData.mode,
         chat_type: configData.chat_type,
         message_template: configData.message_template,
@@ -217,6 +234,9 @@ export default function KillFeedTab({ searchQuery = '' }: KillFeedTabProps) {
 
   const hasChanges =
     configData.enabled !== originalConfigData.enabled ||
+    configData.pvp_enabled !== originalConfigData.pvp_enabled ||
+    configData.npc_enabled !== originalConfigData.npc_enabled ||
+    configData.npc_message_template !== originalConfigData.npc_message_template ||
     configData.mode !== originalConfigData.mode ||
     configData.chat_type !== originalConfigData.chat_type ||
     configData.message_template !== originalConfigData.message_template ||
@@ -287,6 +307,8 @@ export default function KillFeedTab({ searchQuery = '' }: KillFeedTabProps) {
     t('settings.killFeed.title', 'Kill Feed Settings').toLowerCase().includes(query) ||
     t('settings.killFeed.description', 'Manage real-time in-game chat broadcast of kills with dynamic phrases.').toLowerCase().includes(query) ||
     configData.message_template.toLowerCase().includes(query) ||
+    configData.npc_message_template.toLowerCase().includes(query) ||
+    t('settings.killFeed.pve.npc', 'NPC deaths (PvE)').toLowerCase().includes(query) ||
     phrases.some(p => p.toLowerCase().includes(query));
 
   if (!matchesSearch) {
@@ -348,6 +370,21 @@ export default function KillFeedTab({ searchQuery = '' }: KillFeedTabProps) {
                 </label>
               </div>
 
+              <div className="space-y-2 pt-3 border-t border-white/5">
+                <p className="text-xs font-semibold text-white/70">{t('settings.killFeed.pve.types', 'Death types')}</p>
+                <label className="flex items-center gap-2 text-sm text-white/90">
+                  <input type="checkbox" className="accent-orange-500" checked={configData.pvp_enabled}
+                    disabled={saving} onChange={e => setConfigData(prev => ({ ...prev, pvp_enabled: e.target.checked }))} />
+                  {t('settings.killFeed.pve.pvp', 'Player kills (PvP)')}
+                </label>
+                <label className="flex items-center gap-2 text-sm text-white/90">
+                  <input type="checkbox" className="accent-orange-500" checked={configData.npc_enabled}
+                    disabled={saving} onChange={e => setConfigData(prev => ({ ...prev, npc_enabled: e.target.checked }))} />
+                  {t('settings.killFeed.pve.npc', 'Player deaths caused by NPCs (PvE)')}
+                </label>
+                <p className="text-xs text-white/50">{t('settings.killFeed.pve.help', 'These filters affect the in-game feed only, not Discord.')}</p>
+              </div>
+
               <div className="grid grid-cols-2 gap-4 pt-3 border-t border-white/5">
                 <div>
                   <label htmlFor="mode" className="text-xs font-semibold text-white/70 block mb-1">
@@ -361,6 +398,7 @@ export default function KillFeedTab({ searchQuery = '' }: KillFeedTabProps) {
                     disabled={saving}
                   >
                     <option value="chat" className="bg-scum-panel">{t('settings.killFeed.modes.chat', 'Chat')}</option>
+                    <option value="announce" className="bg-scum-panel">{t('settings.killFeed.pve.announce', 'On-screen announcement')}</option>
                     <option value="hidden" className="bg-scum-panel">{t('settings.killFeed.modes.hidden', 'Hidden')}</option>
                   </select>
                 </div>
@@ -433,7 +471,7 @@ export default function KillFeedTab({ searchQuery = '' }: KillFeedTabProps) {
             <div className="bg-white/5 border border-white/10 rounded-xl p-4 space-y-4">
               <div>
                 <h3 className="text-sm font-semibold text-white">
-                  {t('settings.killFeed.template', 'Message Template')}
+                  {t('settings.killFeed.pve.pvp_template', 'PvP message template')}
                 </h3>
                 <p className="text-xs text-white/50 mt-0.5">
                   {t('settings.killFeed.template_description', 'Define the text template for kills. Use the quick tags below to populate data.')}
@@ -482,6 +520,38 @@ export default function KillFeedTab({ searchQuery = '' }: KillFeedTabProps) {
               </div>
 
             </div>
+
+            {configData.npc_enabled && (
+              <div className="bg-white/5 border border-white/10 rounded-xl p-4 space-y-3">
+                <h3 className="text-sm font-semibold text-white">{t('settings.killFeed.pve.template', 'NPC death message')}</h3>
+                <input type="text" aria-label={t('settings.killFeed.pve.template', 'NPC death message')}
+                  value={configData.npc_message_template} disabled={saving}
+                  onChange={e => setConfigData(prev => ({ ...prev, npc_message_template: e.target.value }))}
+                  className="w-full px-3 py-2 bg-white/5 border border-white/10 rounded-lg text-white font-mono text-xs focus:outline-none focus:ring-2 focus:ring-scum-orange" />
+                <div className="flex flex-wrap gap-1.5">
+                  {['{killer}', '{victim}', '{weapon}', '{distance}', '{phrase}'].map(tag => (
+                    <button type="button" key={tag} disabled={saving}
+                      onClick={() => setConfigData(prev => ({ ...prev, npc_message_template: prev.npc_message_template + tag }))}
+                      className="px-2 py-1 bg-white/5 hover:bg-white/10 border border-white/10 rounded text-[10px] font-mono text-scum-orange">
+                      {tag}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-white/50">{t('settings.killFeed.pve.ascii', 'Accents are removed when sending via RCON.')}</p>
+                <span className="text-xs font-semibold text-white/70">{t('settings.killFeed.preview', 'In-Game View (Simulation)')}</span>
+                <div className="bg-black/85 rounded-xl border border-white/5 p-3.5 font-mono text-xs">
+                  <span className={configData.mode === 'announce' ? 'text-red-400' : getChatColorClass(configData.chat_type)}>
+                    {configData.npc_message_template
+                      .replace(/{killer}/g, 'NPC Pro Player')
+                      .replace(/{victim}/g, 'Lord')
+                      .replace(/{weapon}/g, 'Hunter85_V2')
+                      .replace(/{distance}/g, '12.5')
+                      .replace(/{phrase}/g, phrases[0] || 'foi de arrasta pra cima!')
+                      .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')}
+                  </span>
+                </div>
+              </div>
+            )}
 
           </div>
 

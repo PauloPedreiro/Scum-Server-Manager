@@ -66,6 +66,10 @@ if __name__ == "__main__":
         default="",
         help="Diretorio para estado/logs do instalador (default: ProgramData\\SSM\\installer)",
     )
+    parser.add_argument(
+        "--headless", action="store_true",
+        help="Start the existing backend without a desktop session",
+    )
     args = parser.parse_args()
 
     if args.install_scum_server:
@@ -73,5 +77,10 @@ if __name__ == "__main__":
 
         exit_code = run_scum_server_installer(args.base_dir, args.installer_state_dir)
         sys.exit(exit_code)
+
+    if args.headless:
+        from gui.headless_runner import run_headless_mode
+
+        sys.exit(run_headless_mode())
 
     run_gui_mode()

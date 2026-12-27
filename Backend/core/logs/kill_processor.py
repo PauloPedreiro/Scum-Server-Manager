@@ -7,7 +7,9 @@ import os
 import json
 import re
 import threading
-from datetime import datetime
+import time
+import unicodedata
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 from core.database.connector import DatabaseConnector
 import logging
@@ -514,7 +516,7 @@ class KillProcessor:
                 kill_data['killer_location_y'] = server_loc.get('Y')
                 kill_data['killer_location_z'] = server_loc.get('Z')
                 kill_data['killer_has_immortality'] = killer_data.get('HasImmortality', False)
-                kill_data['killer_is_npc'] = killer_data.get('UserId', '').upper() == 'NPC'
+                kill_data['killer_is_npc'] = bool(kill_data.get('killer_is_npc')) or str(killer_data.get('UserId', '')).upper() == 'NPC'
                 kill_data['is_in_game_event'] = killer_data.get('IsInGameEvent', False)
                 
                 # Se não tem killer_steam_id e não é NPC, tentar extrair do UserId
@@ -815,18 +817,44 @@ class KillProcessor:
             logger.error(f"Erro ao carregar frases do kill feed: {e}")
         return "Deitou sem sono!"
 
-    def _send_in_game_feed(self, event: Dict) -> None:
-        """Envia evento de PvP kill para o chat global/feed do jogo (Announce ou SendChat)"""
+    def _current_kill_feed_config(self) -> Dict:
         try:
-            # Apenas PvP kills (exclui suicídios e NPC kills)
-            if event.get('event_type') != 'kill' or event.get('killer_is_npc', False):
+            with open(self.config_path, encoding="utf-8-sig") as f:
+                cfg = json.load(f).get("kill_feed", {})
+            return cfg if isinstance(cfg, dict) else {"enabled": False}
+        except FileNotFoundError:
+            return self.config.get("kill_feed", {})
+        except (OSError, ValueError, AttributeError):
+            return {"enabled": False}
+
+    def _send_in_game_feed(self, event: Dict) -> None:
+        """Envia mortes PvP/PvE habilitadas ao jogo via Announce ou SendChat."""
+        try:
+            if event.get('event_type') != 'kill':
                 return
-                
-            kill_feed_cfg = self.config.get("kill_feed", {})
+            npc = bool(event.get('killer_is_npc'))
+            kill_feed_cfg = self._current_kill_feed_config()
+            if npc:
+                if kill_feed_cfg.get("npc_enabled") is not True:
+                    return
+                # SCUM logs are UTC; never broadcast historical imports.
+                try:
+                    stamp = datetime.fromisoformat(event.get("timestamp", "").replace("Z", "+00:00"))
+                    if stamp.tzinfo is None:
+                        stamp = stamp.replace(tzinfo=timezone.utc)
+                    age = (datetime.now(timezone.utc) - stamp).total_seconds()
+                    if not -30 <= age <= 180:
+                        return
+                except (ValueError, TypeError, AttributeError):
+                    return
+            elif kill_feed_cfg.get("pvp_enabled", True) is not True:
+                return
             if not kill_feed_cfg.get("enabled", True):
                 return
                 
             mode = kill_feed_cfg.get("mode", "chat").lower()
+            if mode not in ("chat", "announce"):
+                return
             priority = kill_feed_cfg.get("priority", 15)
             
             # Sanitizar entradas de texto para evitar quebra de comandos RCON e newlines
@@ -842,31 +870,61 @@ class KillProcessor:
                 return text.strip()
             
             killer = sanitize_input(event.get('killer_profile_name') or 'Desconhecido')
+            if npc:
+                killer = "NPC Pro Player"
             victim = sanitize_input(event.get('victim_name') or 'Desconhecido')
             weapon = sanitize_input(self._normalize_weapon_name(event.get('weapon') or 'Desconhecida'))
             distance = event.get('distance')
             
-            dist_str = f"{distance:.1f}" if distance is not None else "0"
+            dist_str = f"{distance:.1f}" if distance is not None else ("?" if npc else "0")
             phrase = sanitize_input(self._get_random_kill_phrase())
             
             default_template = "{killer} matou {victim} ({weapon} - {distance}m) | {phrase}"
-            template = kill_feed_cfg.get("message_template", default_template)
+            if npc:
+                default_template = "{victim} foi morto por {killer} ({weapon} - {distance}m)"
+            template = kill_feed_cfg.get("npc_message_template" if npc else "message_template", default_template)
             
             try:
                 msg = template.format(killer=killer, victim=victim, weapon=weapon, distance=dist_str, phrase=phrase)
             except Exception as e:
                 logger.error(f"Erro ao formatar mensagem do kill feed: {e}")
-                msg = f"{killer} matou {victim} ({weapon} - {dist_str}m) | {phrase}"
+                msg = default_template.format(killer=killer, victim=victim, weapon=weapon, distance=dist_str, phrase=phrase)
                 
             # Garantir sanitização completa da mensagem final gerada pelo template customizado
             msg = sanitize_input(msg)
                 
             from core.rcon_queue_manager import RconQueueManager
             rcon_q = RconQueueManager.get_instance(self.config_path)
+            guard = {}
+            if npc:
+                # Same ASCII transport workaround as scheduled event announcements.
+                msg = msg.replace(chr(92), "/").replace("–", "-").replace("—", "-")
+                msg = unicodedata.normalize("NFKD", msg).encode("ascii", "ignore").decode("ascii").strip()
+                if not msg:
+                    return
+                from utils.restart_guard import is_restart_active
+                from utils.rcon_client import load_rcon_config_from_file
+                expires = time.monotonic() + 45
+
+                def valid():
+                    cfg = self._current_kill_feed_config()
+                    return (
+                        time.monotonic() < expires
+                        and cfg.get("enabled", True)
+                        and cfg.get("npc_enabled") is True
+                        and cfg.get("mode", "chat").lower() == mode
+                        and load_rcon_config_from_file(self.config_path).get("enabled", False)
+                        and not is_restart_active()
+                        and not rcon_q.is_circuit_open()[0]
+                    )
+
+                if not valid():
+                    return
+                guard = {"origin": "KILL_FEED_NPC", "should_send": valid}
             
             if mode == "announce":
                 logger.info(f"Enviando kill feed via Announce: {msg}")
-                rcon_q.enqueue_command(f'Announce {msg}', priority=priority)
+                rcon_q.enqueue_command(f'Announce {msg}', priority=priority, **guard)
             elif mode == "chat":
                 # Obter todos os jogadores online do banco
                 online_steam_ids = []
@@ -882,7 +940,9 @@ class KillProcessor:
                     chat_type = kill_feed_cfg.get("chat_type", 2)
                     logger.info(f"Enviando kill feed via SendChat ({chat_type}) para {len(online_steam_ids)} jogadores")
                     for steam_id in online_steam_ids:
-                        rcon_q.enqueue_command(f'SendChat {chat_type} "{msg}" {steam_id}', delay_after=0.05, priority=priority)
+                        if npc and not re.fullmatch(r"[0-9]{17}", str(steam_id)):
+                            continue
+                        rcon_q.enqueue_command(f'SendChat {chat_type} "{msg}" {steam_id}', delay_after=0.05, priority=priority, **guard)
         except Exception as e:
             logger.error(f"Erro ao processar envio do kill feed in-game: {e}")
 

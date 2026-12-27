@@ -11,12 +11,13 @@ from utils.rcon_client import (
 )
 
 class RconQueueItem:
-    def __init__(self, command: str, delay_after: float, priority: int, future: Future, origin: str = "SYSTEM"):
+    def __init__(self, command: str, delay_after: float, priority: int, future: Future, origin: str = "SYSTEM", should_send=None):
         self.command = command
         self.delay_after = delay_after
         self.priority = priority
         self.future = future
         self.origin = origin
+        self.should_send = should_send
         self.timestamp = time.time()
 
     def __lt__(self, other: 'RconQueueItem') -> bool:
@@ -101,7 +102,7 @@ class RconQueueManager:
         else:
             print("RconQueueManager stopped")
 
-    def enqueue_command(self, command: str, delay_after: float = 0.1, priority: int = 10, origin: str = "SYSTEM") -> Future:
+    def enqueue_command(self, command: str, delay_after: float = 0.1, priority: int = 10, origin: str = "SYSTEM", should_send=None) -> Future:
         """
         Envia um comando RCON para a fila.
         Retorna um Future que será resolvido com a resposta do servidor (str).
@@ -113,7 +114,7 @@ class RconQueueManager:
         - 20: Sincronizações periódicas automáticas
         """
         future = Future()
-        item = RconQueueItem(command, delay_after, priority, future, origin=origin)
+        item = RconQueueItem(command, delay_after, priority, future, origin=origin, should_send=should_send)
         self._queue.put(item)
         
         # Garante que a thread está rodando
@@ -149,6 +150,10 @@ class RconQueueManager:
             response = ""
             skip_delay = False
             try:
+                if item.should_send is not None and not item.should_send():
+                    skip_delay = True
+                    item.future.set_result("ignored: expired or inactive notification")
+                    continue
                 cmd_lower = item.command.strip().lower()
                 is_lp = cmd_lower == "listplayers"
                 cb_open, cb_rem = self.is_circuit_open()
@@ -176,6 +181,10 @@ class RconQueueManager:
                     if self._rcon_client._sock is None:
                         self._rcon_client.connect()
                     
+                    if item.should_send is not None and not item.should_send():
+                        skip_delay = True
+                        item.future.set_result("ignored: expired or inactive notification")
+                        continue
                     response = self._rcon_client.send_command(item.command, delay_after=0.0, origin=item.origin)
 
                 # Verificar se o tick do servidor congelou

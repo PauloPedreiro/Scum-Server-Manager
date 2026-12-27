@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   MapPin,
-  AlertCircle
+  AlertCircle, UserRound, CarFront, RefreshCw, X
 } from 'lucide-react';
 import mapImage from '@/assets/maps/Map.webp';
 import {
@@ -21,6 +21,9 @@ import {
 import { MAP_WIDTH, MAP_HEIGHT } from '@/utils/mapCalibration';
 import { gameYawToArrowAngle } from '@/utils/yawCalibration';
 import MapFiltersPanel from '@/components/map/MapFiltersPanel';
+import { authService } from '@/services/auth';
+import { useMapRecords } from '@/services/mapRecords';
+import { matchesMapRecord, mapRecordSector, type MapRecord } from '@/utils/mapRecords';
 import {
   getChests,
   splitChestsByLocation,
@@ -74,6 +77,8 @@ interface DisplayMarker {
   playerName?: string; // Nome do jogador para GPS
   gpsClusterKey?: string;
   gpsClusterMembers?: string[];
+  record?: MapRecord;
+  chest?: ChestSnapshot;
   flag?: Flag; // Dados da bandeira para renderização customizada
   wiki?: {
     categoryId: string;
@@ -280,6 +285,8 @@ export default function MapPage() {
   const isMountedRef = useRef(true);
   const [filtersState, setFiltersState] = useState({
     chests: false,
+    players: false,
+    vehicles: false,
     gps: false,
     flags: false,
     wikiGeneral: false,
@@ -287,6 +294,11 @@ export default function MapPage() {
     wikiBunkers: false,
     wikiTraders: false,
   });
+  const canSeeRecords = authService.getUserFromStorage()?.role === 'admin';
+  const [refreshRecords, setRefreshRecords] = useState(0);
+  const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
+  const playerRecords = useMapRecords('player', canSeeRecords && filtersState.players, refreshRecords);
+  const vehicleRecords = useMapRecords('vehicle', canSeeRecords && filtersState.vehicles, refreshRecords);
   const [chestsState, setChestsState] = useState<ChestDataState>({
     status: 'idle',
     markers: [],
@@ -441,12 +453,6 @@ export default function MapPage() {
   // Limpar pesquisa e resetar estado quando desmarcar o filtro de baús
   useEffect(() => {
     if (!isChestsActive && chestsState.status !== 'idle') {
-      // Limpar pesquisa se estiver ativa
-      if (playerFilter) {
-        setPlayerFilter(null);
-        setCoordsInput('');
-        setError(null);
-      }
       // Resetar estado para 'idle' para forçar recarregamento quando marcar novamente
       setChestsState({
         status: 'idle',
@@ -737,12 +743,6 @@ export default function MapPage() {
   // Limpar pesquisa e resetar estado quando desmarcar o filtro de bandeiras
   useEffect(() => {
     if (!isFlagsActive && flagsState.status !== 'idle') {
-      // Limpar pesquisa se estiver ativa
-      if (playerFilter) {
-        setPlayerFilter(null);
-        setCoordsInput('');
-        setError(null);
-      }
       // Resetar estado para 'idle' para forçar recarregamento quando marcar novamente
       setFlagsState({
         status: 'idle',
@@ -755,81 +755,63 @@ export default function MapPage() {
     }
   }, [isFlagsActive, playerFilter]);
 
-  // Toggle mutuamente exclusivo: GPS, Baús e Bandeiras não podem estar ativos ao mesmo tempo
+  // Camadas independentes; o administrador pode combinar os filtros.
   const toggleFilter = useCallback((id: string) => {
-    if (id === 'chests') {
-      setFiltersState((prev) => ({
-        ...prev,
-        chests: !prev.chests,
-        gps: false, // Desativa GPS se ativar Baús
-        flags: false, // Desativa Flags se ativar Baús
-      }));
-    } else if (id === 'gps') {
-      setFiltersState((prev) => ({
-        ...prev,
-        gps: !prev.gps,
-        chests: false, // Desativa Baús se ativar GPS
-        flags: false, // Desativa Flags se ativar GPS
-      }));
-    } else if (id === 'flags') {
-      setFiltersState((prev) => ({
-        ...prev,
-        flags: !prev.flags,
-        chests: false, // Desativa Baús se ativar Flags
-        gps: false, // Desativa GPS se ativar Flags
-      }));
-    } else if (id === 'wikiGeneral') {
-      setFiltersState((prev) => ({
-        ...prev,
-        wikiGeneral: !prev.wikiGeneral,
-      }));
-    } else if (id === 'wikiPois') {
-      setFiltersState((prev) => ({
-        ...prev,
-        wikiPois: !prev.wikiPois,
-      }));
-    } else if (id === 'wikiBunkers') {
-      setFiltersState((prev) => ({
-        ...prev,
-        wikiBunkers: !prev.wikiBunkers,
-      }));
-    } else if (id === 'wikiTraders') {
-      setFiltersState((prev) => ({
-        ...prev,
-        wikiTraders: !prev.wikiTraders,
-      }));
-    }
+    setFiltersState((prev) => {
+      if (!Object.prototype.hasOwnProperty.call(prev, id)) return prev;
+      const key = id as keyof typeof prev;
+      return { ...prev, [key]: !prev[key] };
+    });
   }, []);
 
-  const filtersOptions = useMemo(
-    () => [
+  const filtersOptions = [
+    {
+      id: 'chests',
+      label: t('map.filters.labels.chests'),
+      description: t('map.filters.descriptions.chests'),
+      active: filtersState.chests,
+      loading: filtersState.chests && chestsState.status === 'loading',
+      count: chestsState.status === 'success' ? chestsState.totalCount : undefined,
+    },
+    {
+      id: 'flags',
+      label: t('map.filters.labels.flags'),
+      description: t('map.filters.descriptions.flags'),
+      active: filtersState.flags,
+      loading: filtersState.flags && flagsState.status === 'loading',
+      count: flagsState.status === 'success' ? flagsState.total : undefined,
+    },
+    ...(canSeeRecords ? [
       {
-        id: 'chests',
-        label: t('map.filters.labels.chests', 'Baús'),
-        description: t('map.filters.descriptions.chests', 'Mostra todos os baús sincronizados'),
-        active: filtersState.chests,
-        loading: filtersState.chests && chestsState.status === 'loading',
-        count: chestsState.totalCount || undefined,
+        id: 'players',
+        label: t('map.expanded.players'),
+        description: t('map.expanded.playerDescription'),
+        active: filtersState.players,
+        loading: playerRecords.status === 'loading',
+        count: playerRecords.status === 'success' ? playerRecords.records.length : undefined,
       },
       {
-        id: 'flags',
-        label: t('map.filters.labels.flags', 'Bandeiras'),
-        description: t('map.filters.descriptions.flags', 'Mostra todas as bandeiras do mapa'),
-        active: filtersState.flags,
-        loading: filtersState.flags && flagsState.status === 'loading',
-        count: flagsState.total || undefined,
+        id: 'vehicles',
+        label: t('map.expanded.vehicles'),
+        description: t('map.expanded.vehicleDescription'),
+        active: filtersState.vehicles,
+        loading: vehicleRecords.status === 'loading',
+        count: vehicleRecords.status === 'success' ? vehicleRecords.records.length : undefined,
       },
-    ],
-    [
-      t,
-      filtersState.chests,
-      filtersState.flags,
-      chestsState.status,
-      chestsState.totalCount,
-      flagsState.status,
-      flagsState.total,
-    ]
-  );
+    ] : []),
+    ...([
+      ['wikiGeneral', 'general', '1'],
+      ['wikiPois', 'pois', '2'],
+      ['wikiBunkers', 'bunkers', '3'],
+      ['wikiTraders', 'traders', '6'],
+    ] as const).map(([id, key, category]) => ({
+      id,
+      label: t('map.expanded.' + key),
+      description: t('map.expanded.reference'),
+      active: filtersState[id],
+      count: SCUM_WIKI_MARKERS.filter(m => m.categoryId === category && m.popup?.title && m.popup.title !== 'yy').length,
+    })),
+  ];
 
   const lastSyncLabel = useMemo(() => {
     if (!chestsState.timestamp) {
@@ -913,7 +895,8 @@ export default function MapPage() {
           color: '#f97316',
           borderColor: 'rgba(255,255,255,0.8)',
           pulse: false,
-          label: undefined,
+          label: marker.label,
+          chest: marker.chest,
         }))
       );
     }
@@ -953,6 +936,21 @@ export default function MapPage() {
       );
     }
 
+    if (canSeeRecords) {
+      const records = [...(filtersState.players ? playerRecords.records : []), ...(filtersState.vehicles ? vehicleRecords.records : [])];
+      for (const record of records) {
+        if (!matchesMapRecord(record, normalizedFilter)) continue;
+        const pixel = gameToPixel(record.x, record.y);
+        // The original converter clamps out-of-map locations to an edge.
+        if (pixel.x <= 0 || pixel.y <= 0 || pixel.x >= MAP_WIDTH || pixel.y >= MAP_HEIGHT) continue;
+        markers.push({
+          id: record.id, pixel, record, label: record.name,
+          color: record.kind === 'player' ? '#38bdf8' : '#a78bfa',
+          borderColor: 'white',
+        });
+      }
+    }
+
     const wikiCategoriesToShow = new Set<string>();
     if (filtersState.wikiGeneral) wikiCategoriesToShow.add('1');
     if (filtersState.wikiPois) wikiCategoriesToShow.add('2');
@@ -963,7 +961,9 @@ export default function MapPage() {
       const colorByCategory = new Map<string, string>();
       SCUM_WIKI_CATEGORIES.forEach((cat) => colorByCategory.set(cat.id, cat.color));
 
-      const wikiMarkers = SCUM_WIKI_MARKERS.filter((m) => wikiCategoriesToShow.has(m.categoryId));
+      const wikiMarkers = SCUM_WIKI_MARKERS.filter((m) =>
+        wikiCategoriesToShow.has(m.categoryId) && m.popup?.title && m.popup.title !== 'yy' &&
+        (!normalizedFilter || m.popup.title.toLowerCase().includes(normalizedFilter)));
       markers.push(
         ...wikiMarkers.map((m) => {
           const pixel = wikiToPixel(m.position[0], m.position[1]);
@@ -1004,6 +1004,11 @@ export default function MapPage() {
     filtersState.chests,
     filtersState.gps,
     filtersState.flags,
+    filtersState.players,
+    filtersState.vehicles,
+    playerRecords,
+    vehicleRecords,
+    canSeeRecords,
     filtersState.wikiGeneral,
     filtersState.wikiPois,
     filtersState.wikiBunkers,
@@ -1019,6 +1024,20 @@ export default function MapPage() {
     normalizedFilter,
     wikiToPixel,
   ]);
+
+  const selectedMarker = displayMarkers.find(marker => marker.id === selectedRecordId && marker.record);
+  const selectedRecord = selectedMarker?.record;
+  useEffect(() => {
+    if (selectedRecordId && !selectedMarker && playerRecords.status !== 'loading' && vehicleRecords.status !== 'loading') {
+      setSelectedRecordId(null);
+    }
+  }, [selectedRecordId, selectedMarker, playerRecords.status, vehicleRecords.status]);
+  const activeRecords = canSeeRecords && (filtersState.players || filtersState.vehicles);
+  const shownPlayers = displayMarkers.filter(m => m.record?.kind === 'player').length;
+  const shownVehicles = displayMarkers.filter(m => m.record?.kind === 'vehicle').length;
+  const activeWiki = filtersState.wikiGeneral || filtersState.wikiPois || filtersState.wikiBunkers || filtersState.wikiTraders;
+  const noSearchMatches = hasFilter && displayMarkers.length === 0 && filteredGroups.length === 0
+    && ![playerRecords.status, vehicleRecords.status, chestsState.status, flagsState.status].includes('loading');
 
   const pasteCoordsMessage = t('home.map.messages.pasteCoords');
   const invalidFormatMessage = t('home.map.messages.invalidFormat');
@@ -1060,7 +1079,7 @@ export default function MapPage() {
       setError(null);
       const gameCoords = parseCoordinates(trimmed);
       const pixelCoords = gameToPixel(gameCoords.x, gameCoords.y);
-      const quadrant = calculateQuadrant(pixelCoords.x, pixelCoords.y);
+      const quadrant = mapRecordSector(pixelCoords.x, pixelCoords.y, MAP_WIDTH, MAP_HEIGHT);
 
       setPlayerFilter(null);
       setMarkerPosition(pixelCoords);
@@ -1075,41 +1094,8 @@ export default function MapPage() {
       setMapInfo(null);
       setError(null);
 
-      const normalized = trimmed.toLowerCase();
       setPlayerFilter(trimmed);
-
-      let hasMatch = false;
-      let matchType = '';
-
-      // Buscar em baús
-      if (chestsState.status === 'success') {
-        const chestMatch =
-          chestsState.markers.some((marker) => matchesChestFilter(marker.chest, normalized)) ||
-          chestsState.groups.some((group) =>
-            group.chests.some((chest) => matchesChestFilter(chest, normalized))
-          );
-        
-        if (chestMatch) {
-          hasMatch = true;
-          matchType = 'chests';
-        }
-      }
-
-      // Buscar em bandeiras
-      if (flagsState.status === 'success') {
-        const flagMatch = flagsState.markers.some((marker) => 
-          matchesFlagFilter(marker.flag, normalized)
-        );
-        
-        if (flagMatch) {
-          hasMatch = true;
-          matchType = matchType ? 'both' : 'flags';
-        }
-      }
-
-      if (!hasMatch) {
-        setError(t('map.search.noMatches', { query: trimmed }));
-      }
+      setSelectedRecordId(null);
     }
   };
 
@@ -1232,7 +1218,7 @@ export default function MapPage() {
               htmlFor="coords-input"
               className="mb-2 block text-sm font-semibold text-white/90"
             >
-              {t('home.map.input.label')}
+              {t('map.expanded.searchLabel')}
             </label>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input
@@ -1241,7 +1227,7 @@ export default function MapPage() {
                 value={coordsInput}
                 onChange={(e: React.ChangeEvent<HTMLInputElement>) => setCoordsInput(e.target.value)}
                 onKeyPress={handleKeyPress}
-                placeholder={t('home.map.input.placeholder')}
+                placeholder={t('map.expanded.searchPlaceholder')}
                 className="flex-1 rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white placeholder:text-white/40 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-scum-accent font-mono"
               />
               <button
@@ -1253,6 +1239,13 @@ export default function MapPage() {
                 {t('home.map.input.submit')}
               </button>
             </div>
+            {hasFilter && (
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-white/70">
+                <span>{t('map.expanded.filter', { query: playerFilter })}</span>
+                <button type="button" className="rounded border border-white/15 px-2 py-1" onClick={() => { clearPlayerFilter(); setCoordsInput(''); }}>{t('map.expanded.clear')}</button>
+                {noSearchMatches && <span>{t('map.expanded.noMatches')}</span>}
+              </div>
+            )}
             {error && (
               <div className="mt-2 rounded-lg border border-red-500/30 bg-red-500/20 px-3 py-2 text-sm text-red-200">
                 {error}
@@ -1260,6 +1253,37 @@ export default function MapPage() {
             )}
           </div>
 
+          {activeRecords && (
+            <div className="mb-3 rounded-lg border border-white/10 bg-black/20 p-3 text-xs text-white/70">
+              <div className="flex flex-wrap items-center gap-4">
+                {filtersState.players && <span className="text-sky-300">{t('map.expanded.players')}: {shownPlayers}/{playerRecords.total} {t('map.expanded.mapped')}</span>}
+                {filtersState.vehicles && <span className="text-violet-300">{t('map.expanded.vehicles')}: {shownVehicles}/{vehicleRecords.total} {t('map.expanded.mapped')}</span>}
+                <button type="button" className="ml-auto flex items-center gap-1 rounded border border-white/15 px-2 py-1 hover:bg-white/10" onClick={() => setRefreshRecords(v => v + 1)}><RefreshCw size={12}/>{t('map.expanded.refresh')}</button>
+              </div>
+              <p className="mt-2">{t('map.expanded.caution')}</p>
+              {((filtersState.players && playerRecords.status === 'loading') || (filtersState.vehicles && vehicleRecords.status === 'loading')) && <p className="mt-1">{t('map.expanded.loading')}</p>}
+              {filtersState.players && playerRecords.status === 'error' && <p className="mt-1 text-red-300">{t('map.expanded.playerError')}</p>}
+              {filtersState.vehicles && vehicleRecords.status === 'error' && <p className="mt-1 text-red-300">{t('map.expanded.vehicleError')}</p>}
+            </div>
+          )}
+          {activeWiki && <p className="mb-3 text-xs text-amber-300">{t('map.expanded.referenceWarning')}</p>}
+          {selectedRecord && selectedMarker && (
+            <div className="mb-3 rounded-lg border border-white/15 bg-black/30 p-3 text-sm">
+              <div className="mb-2 flex items-center gap-2">
+                {selectedRecord.kind === 'player' ? <UserRound size={18} className="text-sky-300"/> : <CarFront size={18} className="text-violet-300"/>}
+                <strong className="break-all">{selectedRecord.name}</strong>
+                <button type="button" aria-label={t('map.expanded.clear')} className="ml-auto" onClick={() => setSelectedRecordId(null)}><X size={18}/></button>
+              </div>
+              <div className="grid gap-1 text-xs text-white/70 sm:grid-cols-2">
+                {selectedRecord.owner && <span>{t('map.expanded.owner')}: {selectedRecord.owner}</span>}
+                {selectedRecord.steamId && <span>Steam ID: {selectedRecord.steamId}</span>}
+                {selectedRecord.entityId && <span>ID: {selectedRecord.entityId}</span>}
+                <span>{t('home.map.info.quadrant')}: {mapRecordSector(selectedMarker.pixel.x, selectedMarker.pixel.y, MAP_WIDTH, MAP_HEIGHT)}</span>
+                <span>{t('map.expanded.recordedAt')}: {formatDateTime(selectedRecord.timestamp, i18n.language)}</span>
+                <span className="font-mono sm:col-span-2">X={selectedRecord.x.toFixed(2)} Y={selectedRecord.y.toFixed(2)}{selectedRecord.z !== null ? ' Z=' + selectedRecord.z.toFixed(2) : ''}</span>
+              </div>
+            </div>
+          )}
           <div
             ref={containerRef}
             className="relative aspect-square w-full max-w-[1080px] overflow-hidden rounded-lg border border-white/5 bg-black/30"
@@ -1292,6 +1316,22 @@ export default function MapPage() {
               {displayMarkers.map((marker) => {
                 const leftPercent = (marker.pixel.x / MAP_WIDTH) * 100;
                 const topPercent = (marker.pixel.y / MAP_HEIGHT) * 100;
+
+                if (marker.record) {
+                  const Icon = marker.record.kind === 'player' ? UserRound : CarFront;
+                  const selected = selectedRecordId === marker.id;
+                  return (
+                    <button key={marker.id} type="button"
+                      title={marker.record.name + (marker.record.owner ? ' · ' + marker.record.owner : '')}
+                      aria-label={marker.record.name}
+                      onMouseDown={e => e.stopPropagation()}
+                      onClick={e => { e.stopPropagation(); setSelectedRecordId(prev => prev === marker.id ? null : marker.id); }}
+                      className="absolute flex h-6 w-6 items-center justify-center rounded-md border border-white/80 shadow-lg"
+                      style={{ left: leftPercent + '%', top: topPercent + '%', transform: 'translate(-50%, -50%)', backgroundColor: marker.color, color: '#111827', zIndex: selected ? 500 : 90, outline: selected ? '2px solid white' : undefined }}>
+                      <Icon size={15}/>
+                    </button>
+                  );
+                }
 
                 // Se for marcador GPS, renderizar seta
                 if (marker.yaw !== undefined) {
@@ -1457,6 +1497,7 @@ export default function MapPage() {
                         className="relative flex items-center justify-center cursor-pointer"
                         style={{ filter: 'drop-shadow(0 0 6px rgba(0,0,0,0.9))' }}
                         onClick={handleFlagClick}
+                        title={[flagLabel, marker.flag.squad_name, 'ID: ' + marker.flag.element_id, 'X=' + marker.flag.location.x + ' Y=' + marker.flag.location.y + ' Z=' + marker.flag.location.z].filter(Boolean).join(' | ')}
                       >
                         <svg
                           width="32"
@@ -1493,7 +1534,18 @@ export default function MapPage() {
                   );
                 }
 
-                // Marcador padrão (baús ou manual)
+                if (marker.chest) {
+                  const chest = marker.chest;
+                  const title = [marker.label || chest.chest_class || String(chest.entity_id), chest.player_name, 'ID: ' + chest.entity_id,
+                    'X=' + chest.location.x + ' Y=' + chest.location.y + ' Z=' + chest.location.z,
+                    formatDateTime(chest.last_seen_at, i18n.language)].filter(Boolean).join(' | ');
+                  return (
+                    <div key={marker.id} title={title} aria-label={title} className="absolute h-4 w-4 rounded-full border-2 border-white/80 bg-orange-500"
+                      style={{ left: leftPercent + '%', top: topPercent + '%', transform: 'translate(-50%, -50%)', zIndex: 85 }} />
+                  );
+                }
+
+                // Marcador manual
                 return (
                   <div
                     key={marker.id}

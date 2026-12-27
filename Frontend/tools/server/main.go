@@ -15,6 +15,9 @@ import (
 )
 
 func main() {
+	// Explicit opt-in; normal desktop/tray behavior stays unchanged.
+	headless := len(os.Args) == 2 && os.Args[1] == "--headless"
+
 	// Inicializar logger para arquivo (e console se disponível)
 	logFile, err := initLogger()
 	if err != nil {
@@ -47,6 +50,14 @@ func main() {
 
 	// Configurar graceful shutdown (Ctrl+C ainda funciona)
 	setupGracefulShutdown(server)
+
+	if headless {
+		log.Printf("[SERVER] Headless HTTP startup at %s", addr)
+		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("[SERVER] Headless startup failed: %v", err)
+		}
+		return
+	}
 
 	// Iniciar System Tray (bloqueia até sair)
 	// O servidor será iniciado/parado via menu do System Tray
